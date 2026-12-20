@@ -29,6 +29,12 @@ def test_aclaramiento_rechaza_datos_invalidos():
     )
 
 
+def test_egfr_ckd_epi_restringe_la_ecuacion_adulta_sin_tope_superior_arbitrario():
+    assert "error" in calcular_egfr_ckd_epi(17, 1, "M")
+    assert "error" not in calcular_egfr_ckd_epi(18, 1, "M")
+    assert "error" not in calcular_egfr_ckd_epi(150, 1, "M")
+
+
 @pytest.mark.parametrize("valor", [float("nan"), float("inf"), float("-inf"), "nan", "inf", True])
 def test_calculadoras_rechazan_valores_no_finitos_o_tipos_invalidos(valor):
     assert "error" in calcular_imc(valor, 175)

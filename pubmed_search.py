@@ -273,25 +273,40 @@ ANIO_FIN_RECIENTE = datetime.now().year
 
 
 def _normalizar_pmid(pmid):
-    """Normaliza un PMID para deduplicación."""
+    """Normaliza un PMID decimal, rechazando datos que no son un identificador."""
     if pmid is None:
         return None
     valor = str(pmid).strip()
-    return valor or None
+    if not re.fullmatch(r"[0-9]+", valor) or not valor.strip("0"):
+        return None
+    return valor
 
 
 def _normalizar_doi(doi):
     """
-    Normaliza DOI eliminando prefijos frecuentes, URL y espacios.
+    Normaliza DOI y solo acepta identificadores válidos y seguros para delimitar.
     La comparación de DOI no distingue mayúsculas/minúsculas.
     """
-    if not doi:
+    if doi is None:
         return None
-    valor = str(doi).strip().lower()
+    valor_original = str(doi)
+    if any(
+        caracter in "[]<>"
+        or ord(caracter) < 0x20
+        or 0x7F <= ord(caracter) <= 0x9F
+        for caracter in valor_original
+    ):
+        return None
+    valor = valor_original.strip().lower()
     valor = re.sub(r"^https?://(dx\.)?doi\.org/", "", valor)
     valor = re.sub(r"^doi:\s*", "", valor)
     valor = valor.rstrip(" .;,)")
-    return valor or None
+    if (
+        not re.fullmatch(r"10\.[0-9]{4,9}/.+", valor)
+        or any(caracter.isspace() for caracter in valor)
+    ):
+        return None
+    return valor
 
 
 def _clave_deduplicacion_paper(paper):

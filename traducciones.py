@@ -432,6 +432,13 @@ TEXTOS = {
         "es": "Edad y creatinina deben ser mayores que cero.", "en": "Age and creatinine must be greater than zero.", "fr": "L'âge et la créatinine doivent être supérieurs à zéro.",
         "de": "Alter und Kreatinin müssen größer als null sein.", "zh": "年龄和肌酐必须大于零。",
     },
+    "err_ckd_epi_solo_adultos": {
+        "es": "La fórmula CKD-EPI 2021 de esta calculadora es para adultos de 18 años o más.",
+        "en": "This calculator's CKD-EPI 2021 equation is for adults aged 18 or older.",
+        "fr": "L'équation CKD-EPI 2021 de cette calculatrice est réservée aux adultes de 18 ans ou plus.",
+        "de": "Die CKD-EPI-2021-Gleichung dieses Rechners ist für Erwachsene ab 18 Jahren.",
+        "zh": "此计算器的 CKD-EPI 2021 公式仅适用于 18 岁及以上成人。",
+    },
     "err_peso_dosiskg_numeros": {
         "es": "Peso y dosis por kg deben ser números.", "en": "Weight and dose per kg must be numbers.", "fr": "Le poids et la dose par kg doivent être des nombres.",
         "de": "Gewicht und Dosis pro kg müssen Zahlen sein.", "zh": "体重和每公斤剂量必须为数字。",

@@ -206,10 +206,10 @@ def calcular_aclaramiento_creatinina(edad, peso_kg, creatinina_mg_dl, sexo,
 
 def calcular_egfr_ckd_epi(edad, creatinina_mg_dl, sexo, idioma: str = "es") -> dict:
     """
-    CKD-EPI 2021 (versión sin coeficiente racial). Estima la TFG en
-    mL/min/1.73m² — se usa para ESTADIFICAR enfermedad renal crónica,
-    no está pensada para ajustar dosis de fármacos (para eso usa
-    calcular_aclaramiento_creatinina / Cockcroft-Gault).
+    CKD-EPI 2021 (versión sin coeficiente racial) para adultos de 18 años
+    o más. Estima la TFG en mL/min/1.73m² — se usa para ESTADIFICAR
+    enfermedad renal crónica, no está pensada para ajustar dosis de
+    fármacos (para eso usa calcular_aclaramiento_creatinina / Cockcroft-Gault).
     """
     try:
         edad_f = _a_float(edad)
@@ -218,6 +218,8 @@ def calcular_egfr_ckd_epi(edad, creatinina_mg_dl, sexo, idioma: str = "es") -> d
         return {"error": t("err_edad_creatinina_numeros", idioma)}
     if not edad_f or not creatinina_f or edad_f <= 0 or creatinina_f <= 0:
         return {"error": t("err_edad_creatinina_mayores_cero", idioma)}
+    if edad_f < 18:
+        return {"error": t("err_ckd_epi_solo_adultos", idioma)}
     sexo = sexo.strip().upper()[:1] if isinstance(sexo, str) else ""
     if sexo not in ("M", "F"):
         return {"error": t("err_sexo_m_f", idioma)}
