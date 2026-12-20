@@ -432,6 +432,13 @@ TEXTOS = {
         "es": "Edad y creatinina deben ser mayores que cero.", "en": "Age and creatinine must be greater than zero.", "fr": "L'âge et la créatinine doivent être supérieurs à zéro.",
         "de": "Alter und Kreatinin müssen größer als null sein.", "zh": "年龄和肌酐必须大于零。",
     },
+    "err_ckd_epi_solo_adultos": {
+        "es": "La fórmula CKD-EPI 2021 de esta calculadora es para adultos de 18 años o más.",
+        "en": "This calculator's CKD-EPI 2021 equation is for adults aged 18 or older.",
+        "fr": "L'équation CKD-EPI 2021 de cette calculatrice est réservée aux adultes de 18 ans ou plus.",
+        "de": "Die CKD-EPI-2021-Gleichung dieses Rechners ist für Erwachsene ab 18 Jahren.",
+        "zh": "此计算器的 CKD-EPI 2021 公式仅适用于 18 岁及以上成人。",
+    },
     "err_peso_dosiskg_numeros": {
         "es": "Peso y dosis por kg deben ser números.", "en": "Weight and dose per kg must be numbers.", "fr": "Le poids et la dose par kg doivent être des nombres.",
         "de": "Gewicht und Dosis pro kg müssen Zahlen sein.", "zh": "体重和每公斤剂量必须为数字。",
@@ -442,6 +449,20 @@ TEXTOS = {
         "fr": "Le poids et la dose par kg doivent être supérieurs à zéro.",
         "de": "Gewicht und Dosis pro kg müssen größer als null sein.",
         "zh": "体重和每公斤剂量必须大于零。",
+    },
+    "err_tomas_por_dia_entero_positivo": {
+        "es": "Las tomas por día deben ser un número entero positivo.",
+        "en": "Doses per day must be a positive whole number.",
+        "fr": "Les prises par jour doivent être un nombre entier positif.",
+        "de": "Einnahmen pro Tag müssen eine positive ganze Zahl sein.",
+        "zh": "每日给药次数必须为正整数。",
+    },
+    "err_calculadora_rango_seguro": {
+        "es": "Los valores están fuera del rango matemático seguro para este cálculo.",
+        "en": "The values are outside the safe mathematical range for this calculation.",
+        "fr": "Les valeurs sont hors de la plage mathématique sûre pour ce calcul.",
+        "de": "Die Werte liegen außerhalb des sicheren mathematischen Bereichs für diese Berechnung.",
+        "zh": "这些数值超出此计算的安全数学范围。",
     },
     "err_aclaramiento_numero": {
         "es": "El aclaramiento debe ser un número.", "en": "Clearance must be a number.", "fr": "La clairance doit être un nombre.",
@@ -511,11 +532,11 @@ TEXTOS = {
 
     "calc_titulo_vista": {"es": "🧮 Calculadoras clínicas", "en": "🧮 Clinical calculators", "fr": "🧮 Calculatrices cliniques", "de": "🧮 Klinische Rechner", "zh": "🧮 临床计算器"},
     "calc_disclaimer": {
-        "es": "Herramientas de apoyo al estudio — no sustituyen la validación clínica de un médico o farmacéutico.",
-        "en": "Study support tools — they do not replace clinical validation by a physician or pharmacist.",
-        "fr": "Outils d'aide à l'étude — ils ne remplacent pas la validation clinique d'un médecin ou d'un pharmacien.",
-        "de": "Werkzeuge zur Unterstützung des Studiums — sie ersetzen nicht die klinische Beurteilung durch einen Arzt oder Apotheker.",
-        "zh": "学习辅助工具——不能替代医生或药剂师的临床验证。",
+        "es": "Uso educativo, no es consejo médico personalizado ni una recomendación para un paciente. Verifica dosis, ajustes renales e interacciones con fuentes clínicas vigentes y un profesional de salud.",
+        "en": "For education only; not personalized medical advice or a recommendation for a patient. Verify doses, renal adjustments, and interactions with current clinical sources and a health professional.",
+        "fr": "À visée éducative uniquement; ne constitue pas un conseil médical personnalisé ni une recommandation pour un patient. Vérifiez les doses, ajustements rénaux et interactions avec des sources cliniques à jour et un professionnel de santé.",
+        "de": "Nur zu Bildungszwecken; keine personalisierte medizinische Beratung oder Empfehlung für einen Patienten. Dosen, Nierenanpassungen und Wechselwirkungen anhand aktueller klinischer Quellen und mit medizinischem Fachpersonal prüfen.",
+        "zh": "仅供教育学习；不构成个性化医疗建议或患者治疗推荐。剂量、肾功能调整和药物相互作用须结合最新临床资料并咨询医疗专业人员确认。",
     },
     "campo_peso": {"es": "Peso (kg)", "en": "Weight (kg)", "fr": "Poids (kg)", "de": "Gewicht (kg)", "zh": "体重(kg)"},
     "campo_altura": {"es": "Altura (cm)", "en": "Height (cm)", "fr": "Taille (cm)", "de": "Größe (cm)", "zh": "身高(cm)"},

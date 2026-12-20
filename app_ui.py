@@ -1525,6 +1525,11 @@ def main(page: ft.Page):
             caja.visible = True
             page.update()
 
+        def _aviso_resultado_clinico():
+            return ft.Text(
+                t("calc_disclaimer", idioma), size=11, color="#fbbf24", italic=True
+            )
+
         chat_view.controls.clear()
 
         campo_peso_imc = ft.TextField(label=t("campo_peso", idioma), width=140, border_color="#1f212a", bgcolor="#16171d", color="#e2e8f0")
@@ -1626,6 +1631,7 @@ def main(page: ft.Page):
             title=ft.Text(t("panel_renal", idioma), size=14, weight=ft.FontWeight.BOLD, color="#e2e8f0"),
             controls=[ft.Container(
                 content=ft.Column([
+                    _aviso_resultado_clinico(),
                     ft.Row([campo_edad_renal, campo_peso_renal, campo_altura_renal, campo_cr_renal, dropdown_sexo_renal], spacing=10, wrap=True),
                     switch_peso_ajustado,
                     ft.FilledButton(t("boton_calcular", idioma), on_click=click_renal, style=ft.ButtonStyle(bgcolor="#3b82f6", color="#ffffff")),
@@ -1666,6 +1672,7 @@ def main(page: ft.Page):
             title=ft.Text(t("panel_dosis", idioma), size=14, weight=ft.FontWeight.BOLD, color="#e2e8f0"),
             controls=[ft.Container(
                 content=ft.Column([
+                    _aviso_resultado_clinico(),
                     ft.Row([campo_peso_dosis, campo_mgkg_dosis, campo_max_dosis, campo_tomas_dosis], spacing=10, wrap=True),
                     ft.FilledButton(t("boton_calcular", idioma), on_click=click_dosis, style=ft.ButtonStyle(bgcolor="#3b82f6", color="#ffffff")),
                     caja_dosis,
@@ -1702,6 +1709,7 @@ def main(page: ft.Page):
             title=ft.Text(t("panel_ajuste_renal", idioma), size=14, weight=ft.FontWeight.BOLD, color="#e2e8f0"),
             controls=[ft.Container(
                 content=ft.Column([
+                    _aviso_resultado_clinico(),
                     ft.Text(
                         t("farmacos_en_tabla", idioma, lista=', '.join(sorted(AJUSTES_RENALES_COMUNES.keys()))),
                         size=11, color="#64748b", italic=True,
@@ -1799,6 +1807,7 @@ def main(page: ft.Page):
             title=ft.Text(t("panel_interacciones", idioma), size=14, weight=ft.FontWeight.BOLD, color="#e2e8f0"),
             controls=[ft.Container(
                 content=ft.Column([
+                    _aviso_resultado_clinico(),
                     campo_farmacos_interaccion,
                     ft.FilledButton(t("boton_verificar_interacciones", idioma), on_click=click_interacciones, style=ft.ButtonStyle(bgcolor="#3b82f6", color="#ffffff")),
                     columna_resultado_interacciones,
@@ -1809,9 +1818,16 @@ def main(page: ft.Page):
 
         chat_view.controls.extend([
             ft.Text(t("calc_titulo_vista", idioma), size=18, weight=ft.FontWeight.BOLD, color="#f8fafc"),
-            ft.Text(
-                t("calc_disclaimer", idioma),
-                size=12, color="#64748b", italic=True,
+            ft.Container(
+                content=ft.Row([
+                    ft.Text("⚠️", size=18),
+                    ft.Text(
+                        t("calc_disclaimer", idioma), size=12, color="#fcd34d",
+                        weight=ft.FontWeight.BOLD, expand=True,
+                    ),
+                ]),
+                padding=12, bgcolor="#3b2b13", border_radius=8,
+                border=ft.border.all(1, "#a16207"),
             ),
             panel_imc, panel_bsa, panel_renal, panel_dosis, panel_ajuste, panel_interacciones,
             ft.TextButton(t("volver_al_chat", idioma), on_click=volver_al_chat_desde_calculadoras),
