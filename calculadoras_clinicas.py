@@ -26,12 +26,20 @@ def _a_float(valor):
     """Convierte a float de forma tolerante (acepta comas decimales, strings vacíos -> None)."""
     if valor is None:
         return None
-    if isinstance(valor, (int, float)):
-        return float(valor)
-    texto = str(valor).strip().replace(",", ".")
-    if not texto:
-        return None
-    return float(texto)
+    if isinstance(valor, bool):
+        raise TypeError("El valor debe ser un número o texto numérico.")
+    if isinstance(valor, str):
+        texto = valor.strip().replace(",", ".")
+        if not texto:
+            return None
+        valor = texto
+    try:
+        numero = float(valor)
+    except OverflowError as error:
+        raise ValueError("El valor está fuera del rango numérico.") from error
+    if not math.isfinite(numero):
+        raise ValueError("El valor debe ser finito.")
+    return numero
 
 
 def _normalizar(texto: str) -> str:
@@ -57,8 +65,13 @@ def calcular_imc(peso_kg, altura_cm, idioma: str = "es") -> dict:
     if not peso_kg or not altura_cm or peso_kg <= 0 or altura_cm <= 0:
         return {"error": t("err_peso_altura_mayores_cero", idioma)}
 
-    altura_m = altura_cm / 100
-    imc = peso_kg / (altura_m ** 2)
+    try:
+        altura_m = altura_cm / 100
+        imc = peso_kg / (altura_m ** 2)
+    except (OverflowError, ZeroDivisionError):
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    if not math.isfinite(imc) or imc <= 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
 
     if imc < 18.5:
         categoria = "Bajo peso"
@@ -91,12 +104,17 @@ def calcular_superficie_corporal(peso_kg, altura_cm, formula: str = "mosteller",
     if not peso_kg or not altura_cm or peso_kg <= 0 or altura_cm <= 0:
         return {"error": t("err_peso_altura_mayores_cero", idioma)}
 
-    if formula == "dubois":
-        bsa = 0.007184 * (peso_kg ** 0.425) * (altura_cm ** 0.725)
-        nombre_formula = "Du Bois & Du Bois"
-    else:
-        bsa = math.sqrt((altura_cm * peso_kg) / 3600)
-        nombre_formula = "Mosteller"
+    try:
+        if formula == "dubois":
+            bsa = 0.007184 * (peso_kg ** 0.425) * (altura_cm ** 0.725)
+            nombre_formula = "Du Bois & Du Bois"
+        else:
+            bsa = math.sqrt((altura_cm * peso_kg) / 3600)
+            nombre_formula = "Mosteller"
+    except (OverflowError, ValueError):
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    if not math.isfinite(bsa) or bsa <= 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
 
     return {"valor": round(bsa, 2), "formula": nombre_formula}
 
@@ -138,26 +156,34 @@ def calcular_aclaramiento_creatinina(edad, peso_kg, creatinina_mg_dl, sexo,
         return {"error": t("err_edad_peso_creatinina_numeros", idioma)}
     if not edad_f or not peso_kg_f or not creatinina_f or edad_f <= 0 or peso_kg_f <= 0 or creatinina_f <= 0:
         return {"error": t("err_edad_peso_creatinina_mayores_cero", idioma)}
-    sexo = (sexo or "").strip().upper()[:1]
+    if edad_f >= 140:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    sexo = sexo.strip().upper()[:1] if isinstance(sexo, str) else ""
     if sexo not in ("M", "F"):
         return {"error": t("err_sexo_m_f", idioma)}
 
     peso_usado = peso_kg_f
     nota_peso = ""
-    if usar_peso_ajustado and altura_cm:
+    if usar_peso_ajustado and altura_cm is not None:
         try:
             altura_f = _a_float(altura_cm)
-            if altura_f:
+            if altura_f is not None and altura_f <= 0:
+                return {"error": t("err_peso_altura_mayores_cero", idioma)}
+            if altura_f is not None:
                 peso_usado = calcular_peso_ajustado(peso_kg_f, altura_f, sexo)
                 if abs(peso_usado - peso_kg_f) > 0.1:
                     nota_peso = t("nota_peso_ajustado", idioma, valor=f"{peso_usado:.1f}")
         except (TypeError, ValueError):
-            pass
+            return {"error": t("err_peso_altura_numeros", idioma)}
 
-    crcl = ((140 - edad_f) * peso_usado) / (72 * creatinina_f)
-    if sexo == "F":
-        crcl *= 0.85
-    crcl = max(crcl, 0.0)
+    try:
+        crcl = ((140 - edad_f) * peso_usado) / (72 * creatinina_f)
+        if sexo == "F":
+            crcl *= 0.85
+    except (OverflowError, ZeroDivisionError):
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    if not math.isfinite(crcl) or crcl < 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
 
     if crcl >= 90:
         categoria = "Función renal normal"
@@ -192,7 +218,7 @@ def calcular_egfr_ckd_epi(edad, creatinina_mg_dl, sexo, idioma: str = "es") -> d
         return {"error": t("err_edad_creatinina_numeros", idioma)}
     if not edad_f or not creatinina_f or edad_f <= 0 or creatinina_f <= 0:
         return {"error": t("err_edad_creatinina_mayores_cero", idioma)}
-    sexo = (sexo or "").strip().upper()[:1]
+    sexo = sexo.strip().upper()[:1] if isinstance(sexo, str) else ""
     if sexo not in ("M", "F"):
         return {"error": t("err_sexo_m_f", idioma)}
 
@@ -201,9 +227,14 @@ def calcular_egfr_ckd_epi(edad, creatinina_mg_dl, sexo, idioma: str = "es") -> d
     else:
         kappa, alfa, factor_sexo = 0.9, -0.302, 1.0
 
-    ratio = creatinina_f / kappa
-    exponente = alfa if ratio <= 1 else -1.200
-    egfr = 142 * (ratio ** exponente) * (0.9938 ** edad_f) * factor_sexo
+    try:
+        ratio = creatinina_f / kappa
+        exponente = alfa if ratio <= 1 else -1.200
+        egfr = 142 * (ratio ** exponente) * (0.9938 ** edad_f) * factor_sexo
+    except (OverflowError, ZeroDivisionError):
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    if not math.isfinite(egfr) or egfr <= 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
 
     if egfr >= 90:
         etapa = "G1 (normal o alta)"
@@ -235,43 +266,55 @@ def calcular_dosis_por_peso(peso_kg, mg_por_kg, dosis_max_mg=None,
         mg_por_kg_f = _a_float(mg_por_kg)
     except (TypeError, ValueError):
         return {"error": t("err_peso_dosiskg_numeros", idioma)}
-    if not peso_kg_f or not mg_por_kg_f or peso_kg_f <= 0 or mg_por_kg_f <= 0:
+    if peso_kg_f is None or mg_por_kg_f is None or peso_kg_f <= 0 or mg_por_kg_f <= 0:
         return {"error": t("err_peso_dosiskg_mayores_cero", idioma)}
 
     dosis_total = peso_kg_f * mg_por_kg_f
+    if not math.isfinite(dosis_total) or dosis_total <= 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
     techo_aplicado = False
     try:
         dosis_max_f = _a_float(dosis_max_mg)
-        if dosis_max_f and dosis_max_f > 0 and dosis_total > dosis_max_f:
-            dosis_total = dosis_max_f
-            techo_aplicado = True
-    except (TypeError, ValueError):
-        pass
-
-    piso_aplicado = False
-    try:
         dosis_min_f = _a_float(dosis_min_mg)
-        if dosis_min_f and dosis_min_f > 0 and dosis_total < dosis_min_f:
-            dosis_total = dosis_min_f
-            piso_aplicado = True
     except (TypeError, ValueError):
-        pass
+        return {"error": t("err_peso_dosiskg_numeros", idioma)}
+    if dosis_max_f is not None and dosis_max_f <= 0:
+        return {"error": t("err_peso_dosiskg_mayores_cero", idioma)}
+    if dosis_min_f is not None and dosis_min_f <= 0:
+        return {"error": t("err_peso_dosiskg_mayores_cero", idioma)}
+    if dosis_min_f is not None and dosis_max_f is not None and dosis_min_f > dosis_max_f:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
 
+    if dosis_max_f is not None and dosis_total > dosis_max_f:
+        dosis_total = dosis_max_f
+        techo_aplicado = True
+    piso_aplicado = dosis_min_f is not None and dosis_total < dosis_min_f
+    if piso_aplicado:
+        dosis_total = dosis_min_f
+
+    dosis_total_redondeada = round(dosis_total, 1)
+    if not math.isfinite(dosis_total_redondeada) or dosis_total_redondeada <= 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
     resultado = {
-        "dosis_total_mg": round(dosis_total, 1),
+        "dosis_total_mg": dosis_total_redondeada,
         "techo_aplicado": techo_aplicado,
         "piso_aplicado": piso_aplicado,
     }
 
     try:
         tomas_f = _a_float(tomas_por_dia)
-        if tomas_f and tomas_f > 0:
-            tomas_int = int(round(tomas_f))
-            if tomas_int > 0:
-                resultado["dosis_por_toma_mg"] = round(dosis_total / tomas_int, 1)
-                resultado["tomas_por_dia"] = tomas_int
     except (TypeError, ValueError):
-        pass
+        return {"error": t("err_tomas_por_dia_entero_positivo", idioma)}
+    if tomas_f is not None:
+        if tomas_f <= 0 or not tomas_f.is_integer():
+            return {"error": t("err_tomas_por_dia_entero_positivo", idioma)}
+        tomas_int = int(tomas_f)
+        dosis_por_toma = dosis_total / tomas_int
+        dosis_por_toma_redondeada = round(dosis_por_toma, 1)
+        if not math.isfinite(dosis_por_toma_redondeada) or dosis_por_toma_redondeada <= 0:
+            return {"error": t("err_calculadora_rango_seguro", idioma)}
+        resultado["dosis_por_toma_mg"] = dosis_por_toma_redondeada
+        resultado["tomas_por_dia"] = tomas_int
 
     return resultado
 
@@ -342,7 +385,9 @@ def obtener_ajuste_renal(farmaco: str, aclaramiento_ml_min, idioma: str = "es") 
         return {"error": t("err_aclaramiento_numero", idioma)}
     if crcl is None:
         return {"error": t("err_falta_aclaramiento", idioma)}
-    if not farmaco or not farmaco.strip():
+    if crcl < 0:
+        return {"error": t("err_calculadora_rango_seguro", idioma)}
+    if not isinstance(farmaco, str) or not farmaco.strip():
         return {"error": t("err_escribe_farmaco", idioma)}
 
     clave = _normalizar(farmaco)

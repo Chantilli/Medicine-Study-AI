@@ -55,6 +55,9 @@ def inicializar_db():
     columnas_fragmentos = [fila[1] for fila in cursor.fetchall()]
     if "tipo_texto" not in columnas_fragmentos:
         cursor.execute("ALTER TABLE fragmentos ADD COLUMN tipo_texto TEXT DEFAULT 'normal'")
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_fragmentos_usuario ON fragmentos(usuario_id)"
+    )
    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS papers (
