@@ -24,6 +24,7 @@ from database import (
 from rag_embeddings import guardar_fragmentos_pdf, buscar_fragmentos_relevantes
 from ocr_pdf import extraer_texto_pdf_con_ocr, _disponible_ocr
 from extraccion_tablas import extraer_tablas_pdf
+from pdf_uploads import PdfUploadState, UploadAccessError, UploadInProgressError
 from pubmed_search import (
     buscar_pubmed_estructurado, filtrar_papers_por_evidencia, MODOS_EVIDENCIA,
     ESTADO_BUSQUEDA_PROVIDER_ERROR, ESTADO_BUSQUEDA_PARTIAL_PROVIDER_FAILURE,
@@ -207,8 +208,8 @@ def main(page: ft.Page):
     page.theme = ft.Theme(color_scheme_seed="#38bdf8", font_family="Inter")
     tema_oscuro = [True]
 
-  
     page.upload_files_dir = str(UPLOAD_DIR)
+    cargas_pdf = PdfUploadState(UPLOAD_DIR)
 
     chat_actual_id = [str(time.time())]
     idioma_var = [IDIOMA_POR_DEFECTO]
@@ -530,19 +531,37 @@ def main(page: ft.Page):
         page.update()
 
         archivo = archivos[0]
-        upload_url = page.get_upload_url(archivo.name, 600)
-        file_picker.upload([
-            ft.FilePickerUploadFile(archivo.name, upload_url)
-        ])
-
-    def al_completar_subida(e):
-      
-        progreso = getattr(e, "progress", None)
-        if progreso is not None and progreso < 1:
+        usuario_id_carga = usuario_actual_id[0]
+        try:
+            ruta_relativa = cargas_pdf.begin(usuario_id_carga, archivo.name)
+        except (UploadAccessError, UploadInProgressError) as ex:
+            txt_estado_pdf.value = t(
+                "pdf_error_subida", idioma_var[0], error=str(ex)
+            )
+            page.update()
             return
 
+        try:
+            upload_url = page.get_upload_url(ruta_relativa, 600)
+            file_picker.upload([
+                ft.FilePickerUploadFile(name=archivo.name, upload_url=upload_url)
+            ])
+        except Exception:
+            cargas_pdf.finish(usuario_id_carga)
+            raise
+
+    def al_completar_subida(e):
+        progreso = getattr(e, "progress", None)
         error_subida = getattr(e, "error", None)
+        if progreso is not None and progreso < 1 and not error_subida:
+            return
+
+        carga_pendiente = cargas_pdf.pending
+        if carga_pendiente is None:
+            return
+
         if error_subida:
+            cargas_pdf.finish(carga_pendiente.owner_id)
             txt_estado_pdf.value = t("pdf_error_subida", idioma_var[0], error=error_subida)
             page.update()
             return
@@ -551,16 +570,26 @@ def main(page: ft.Page):
         page.update()
         try:
             nombre_archivo = getattr(e, "file_name", None) or getattr(e, "name", None)
-            if not nombre_archivo:
-                txt_estado_pdf.value = t("pdf_no_identificado", idioma_var[0])
-                page.update()
-                return
+            ruta_final_archivo = cargas_pdf.resolve(
+                usuario_actual_id[0], nombre_archivo
+            )
+        except UploadAccessError as ex:
+            cargas_pdf.finish(carga_pendiente.owner_id)
+            txt_estado_pdf.value = t(
+                "pdf_error_subida", idioma_var[0], error=str(ex)
+            )
+            page.update()
+            return
 
-            ruta_final_archivo = UPLOAD_DIR / nombre_archivo
+        try:
             if not ruta_final_archivo.exists():
+                txt_estado_pdf.value = t(
+                    "pdf_error_subida",
+                    idioma_var[0],
+                    error="No se encontró el archivo recibido.",
+                )
                 return
             if ruta_final_archivo.stat().st_size > MAX_PDF_BYTES:
-                ruta_final_archivo.unlink(missing_ok=True)
                 txt_estado_pdf.value = t("pdf_demasiado_grande", idioma_var[0])
                 page.update()
                 return
@@ -570,7 +599,6 @@ def main(page: ft.Page):
                     ruta_final_archivo, max_paginas=MAX_PDF_PAGINAS
                 )
             except ValueError:
-                ruta_final_archivo.unlink(missing_ok=True)
                 txt_estado_pdf.value = t("pdf_demasiadas_paginas", idioma_var[0])
                 page.update()
                 return
@@ -635,15 +663,14 @@ def main(page: ft.Page):
                 color="#22c55e", size=13, italic=True,
             ))
 
-            if ruta_final_archivo.exists():
-                os.remove(ruta_final_archivo)
-
         except Exception as ex:
             txt_estado_pdf.value = t("pdf_error_proceso", idioma_var[0])
             chat_view.controls.append(tarjeta_aviso(
                 t("pdf_no_procesado", idioma_var[0], error=ex), tipo="error"
             ))
-        page.update()
+        finally:
+            cargas_pdf.finish(carga_pendiente.owner_id)
+            page.update()
 
    
     file_picker = ft.FilePicker()
