@@ -1342,8 +1342,6 @@ def buscar_europepmc(query: str, retmax: int = 10, rango_anios: tuple = None) ->
         try:
             datos = json.loads(_leer_http_con_reintentos(req, timeout=15).decode("utf-8"))
         except urllib.error.HTTPError as error:
-            # Algunas instalaciones rechazan consultas con el filtro de fecha;
-            # reintenta la misma búsqueda sin alterar el proveedor ni el formato.
             if rango_anios and error.code == 400:
                 parametros["query"] = query
                 url = f"{EUROPEPMC_BASE}?{urllib.parse.urlencode(parametros)}"
