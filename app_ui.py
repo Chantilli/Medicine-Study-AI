@@ -1,9 +1,3 @@
-"""
-Aplicación principal Flet: login/registro, sidebar, chat, subida de PDF
-(con OCR), búsqueda en PubMed/Europe PMC, verificación de factualidad y
-consistencia fisiológica. Toda la lógica de negocio vive en los otros
-módulos — este archivo solo arma la interfaz y conecta los eventos.
-"""
 import os
 import time
 import re
@@ -101,7 +95,6 @@ try:
         chip_sugerencia, tarjeta_funcion, bloque_seccion,
     )
 except ModuleNotFoundError:
-    # Compatibilidad con despliegues donde solo se copia app_ui.py.
     def tarjeta_aviso(contenido, tipo="info"):
         estilos = {
             "error": ("#3b1a1a", "#ef4444", "#fca5a5"),
