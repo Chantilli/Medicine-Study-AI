@@ -47,9 +47,7 @@ def run_web():
         os.environ["FLET_SECRET_KEY"] = secrets.token_hex(32)
 
     puerto = int(os.environ.get("PORT", 7860))
-    # Flet 0.28 exposed the launcher as ``app``; current releases use
-    # ``run``. Keep the fallback so local and hosted environments stay
-    # compatible while preserving the same web configuration.
+    
     lanzador_legacy = getattr(ft, "app", None)
     if lanzador_legacy:
         lanzador_legacy(
