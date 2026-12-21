@@ -1,20 +1,4 @@
-"""
-Punto de entrada de Medicine Study AI. Todo el código está dividido en
-módulos por responsabilidad — este archivo solo importa y arranca:
 
-  config.py           constantes, cliente Groq, modelo de embeddings
-  database.py         SQLite: usuarios, chats
-  rag_embeddings.py   fragmentación de PDFs + búsqueda semántica
-  ocr_pdf.py          OCR para PDFs escaneados
-  pubmed_search.py    PubMed + Europe PMC, ranking, nivel de evidencia
-  citas_evidencia.py  citas, trazabilidad, anti-alucinación, juez de factualidad
-  ui_helpers.py       tarjetas de Flet (papers, fuentes, badge de factualidad)
-  historial_utils.py  recorte de historial, título de chat
-  app_ui.py           la función main() de Flet (login + chat)
-
-Correr la app normal:      python app.py
-Self-test sin UI (PubMed): python app.py --test-pubmed "metformina diabetes tipo 2"
-"""
 import os
 import sys
 import time
