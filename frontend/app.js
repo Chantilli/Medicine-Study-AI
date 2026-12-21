@@ -52,8 +52,17 @@ const calculatorNames = {
   zh: { imc: "体重指数", superficie_corporal: "体表面积", aclaramiento_creatinina: "肌酐清除率", egfr: "估算肾小球滤过率 (CKD-EPI)", dosis_por_peso: "按体重给药", ajuste_renal: "肾功能用药调整" },
 };
 
+function loadStoredUser() {
+  try {
+    const user = JSON.parse(localStorage.getItem("msai-user") || "null");
+    if (user && typeof user.token === "string") return user;
+  } catch {}
+  localStorage.removeItem("msai-user");
+  return null;
+}
+
 const state = {
-  user: JSON.parse(localStorage.getItem("msai-user") || "null"),
+  user: loadStoredUser(),
   authMode: "login", authError: "", language: localStorage.getItem("msai-language") || "es",
   theme: localStorage.getItem("msai-theme") || "dark", options: null, section: "chat",
   messages: [], input: "", papers: [], sources: [], process: [], factuality: null, icd: null,
@@ -76,7 +85,9 @@ function markdown(value) {
   return html.split(/\n{2,}/).map((part) => part.startsWith("<h") ? part : `<p>${part.replace(/\n/g, "<br>")}</p>`).join("");
 }
 async function request(path, init = {}) {
-  const response = await fetch(`${API}${path}`, init);
+  const headers = new Headers(init.headers || {});
+  if (state.user?.token) headers.set("Authorization", `Bearer ${state.user.token}`);
+  const response = await fetch(`${API}${path}`, { ...init, headers });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || copy().genericError);
   return data;
@@ -109,7 +120,7 @@ function resultFields(result) {
 function panel(title, body) { return `<section class="panel"><h2>${esc(title)}</h2>${body}</section>`; }
 function renderLogin() {
   const c = copy();
-  return `<main class="auth-shell"><form class="panel auth-card" data-form="auth" aria-describedby="auth-tagline"><div class="brand-mark" aria-hidden="true">✚</div><h1 class="title">${c.app}</h1><p id="auth-tagline" class="muted">${c.tagline}</p><label>${c.username}<input name="usuario" required minlength="3" autocomplete="username"></label><label>${c.password}<input name="password" required minlength="4" type="password" autocomplete="${state.authMode === "login" ? "current-password" : "new-password"}"></label><button class="button primary" type="submit" ${state.actionBusy ? "disabled" : ""}>${state.actionBusy ? c.generating : state.authMode === "login" ? c.login : c.register}</button><button class="link-button" type="button" data-action="toggle-auth" ${state.actionBusy ? "disabled" : ""}>${state.authMode === "login" ? c.create : c.existing}</button>${state.authError ? `<p class="alert warning" role="alert">${esc(state.authError)}</p>` : ""}</form></main>`;
+  return `<main class="auth-shell"><form class="panel auth-card" data-form="auth" aria-describedby="auth-tagline"><div class="brand-mark" aria-hidden="true">✚</div><h1 class="title">${c.app}</h1><p id="auth-tagline" class="muted">${c.tagline}</p><label>${c.username}<input name="usuario" required minlength="3" autocomplete="username"></label><label>${c.password}<input name="password" required minlength="${state.authMode === "login" ? 4 : 12}" maxlength="72" type="password" autocomplete="${state.authMode === "login" ? "current-password" : "new-password"}"></label><button class="button primary" type="submit" ${state.actionBusy ? "disabled" : ""}>${state.actionBusy ? c.generating : state.authMode === "login" ? c.login : c.register}</button><button class="link-button" type="button" data-action="toggle-auth" ${state.actionBusy ? "disabled" : ""}>${state.authMode === "login" ? c.create : c.existing}</button>${state.authError ? `<p class="alert warning" role="alert">${esc(state.authError)}</p>` : ""}</form></main>`;
 }
 function renderShell() {
   const c = copy();
@@ -210,7 +221,7 @@ async function sendChat(form) {
   state.input = ""; state.busy = true; state.error = ""; state.process = [];
   state.messages.push({ role: "user", content: message }, { role: "assistant", content: "", question: message }); render();
   try {
-    const response = await fetch(`${API}/chat/stream`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+    const response = await fetch(`${API}/chat/stream`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.user.token}` }, body: JSON.stringify({
       mensaje: message, usuario_id: state.user.usuario_id, idioma: state.language, historial: state.messages.slice(0, -2),
       buscar_pubmed: state.settings.pubmed, modo_evidencia: state.settings.evidence, verificar_factualidad: state.settings.factuality, chat_id: state.chatId,
     }) });

@@ -9,8 +9,8 @@ FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PORT=7860
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-api.txt ./
+RUN pip install --no-cache-dir -r requirements-api.txt
 COPY . .
 COPY --from=frontend /web/dist ./frontend/dist
 EXPOSE 7860
