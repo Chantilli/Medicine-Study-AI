@@ -1,14 +1,20 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import hmac
 import json
+import logging
 import os
+import secrets
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -94,14 +100,18 @@ from seguridad_prompt_injection import sanitizar_texto_pdf
 from seguridad_prompt_injection import resumir_alertas
 from config import IDIOMAS, MAX_PDF_BYTES, MAX_PDF_PAGINAS, UPLOAD_DIR
 
+logger = logging.getLogger(__name__)
+
 try:
     from config import client
 except Exception:
+    logger.warning("Groq client could not be initialized", exc_info=True)
     client = None
 
 try:
     from rag_embeddings import buscar_fragmentos_relevantes
 except Exception:
+    logger.warning("PDF retrieval is unavailable", exc_info=True)
     buscar_fragmentos_relevantes = None
 
 
@@ -112,16 +122,24 @@ ANONYMOUS_USER = "_api_anonymous"
 app = FastAPI(title="Medicine Study AI API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ],
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
 class AuthRequest(BaseModel):
     usuario: str = Field(min_length=3, max_length=80)
     password: str = Field(min_length=4, max_length=200)
+
+
+class RegisterRequest(AuthRequest):
+    password: str = Field(min_length=12, max_length=200)
 
 
 class ChatRequest(BaseModel):
@@ -211,6 +229,71 @@ class UsageRequest(BaseModel):
     idioma: str = Field(default="es", pattern="^(es|en|fr|de|zh)$")
 
 
+AUTH_TOKEN_TTL_SECONDS = 12 * 60 * 60
+AUTH_TOKEN_SECRET = os.getenv("API_AUTH_SECRET", "").encode("utf-8") or secrets.token_bytes(32)
+
+
+def _encode_token_part(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _create_auth_token(usuario_id: int) -> str:
+    payload = _encode_token_part(
+        f"{usuario_id}:{int(time.time()) + AUTH_TOKEN_TTL_SECONDS}".encode("ascii")
+    )
+    signature = hmac.new(
+        AUTH_TOKEN_SECRET, payload.encode("ascii"), hashlib.sha256
+    ).digest()
+    return f"{payload}.{_encode_token_part(signature)}"
+
+
+def _user_id_from_authorization(authorization: str | None) -> int:
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Autenticación requerida")
+    scheme, separator, token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="Token de autenticación no válido")
+    try:
+        payload_part, signature_part = token.split(".", 1)
+        expected_signature = hmac.new(
+            AUTH_TOKEN_SECRET, payload_part.encode("ascii"), hashlib.sha256
+        ).digest()
+        supplied_signature = base64.urlsafe_b64decode(
+            signature_part + "=" * (-len(signature_part) % 4)
+        )
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            raise ValueError("Invalid token signature")
+        payload = base64.urlsafe_b64decode(
+            payload_part + "=" * (-len(payload_part) % 4)
+        ).decode("ascii")
+        usuario_id_text, expiry_text = payload.split(":", 1)
+        usuario_id = int(usuario_id_text)
+        expiry = int(expiry_text)
+        if usuario_id <= 0 or expiry <= int(time.time()):
+            raise ValueError("Expired or invalid token")
+    except (ValueError, UnicodeDecodeError, binascii.Error):
+        raise HTTPException(status_code=401, detail="Token de autenticación no válido") from None
+    return usuario_id
+
+
+def authenticated_user(authorization: str | None = Header(default=None)) -> int:
+    return _user_id_from_authorization(authorization)
+
+
+def optional_authenticated_user(
+    authorization: str | None = Header(default=None),
+) -> int | None:
+    if authorization is None:
+        return None
+    return _user_id_from_authorization(authorization)
+
+
+def _require_owner(requested_user_id: int, authenticated_user_id: int) -> int:
+    if requested_user_id != authenticated_user_id:
+        raise HTTPException(status_code=403, detail="No autorizado para este usuario")
+    return authenticated_user_id
+
+
 @app.on_event("startup")
 def startup() -> None:
     inicializar_db()
@@ -238,23 +321,38 @@ def health() -> dict[str, Any]:
 
 
 @app.post("/api/auth/register")
-def register(payload: AuthRequest) -> dict[str, Any]:
+def register(payload: RegisterRequest) -> dict[str, Any]:
+    if len(payload.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=422, detail="La contraseña supera el límite permitido")
     usuario_id, error = crear_usuario(payload.usuario.strip(), payload.password)
     if error:
         raise HTTPException(status_code=409, detail=error)
-    return {"usuario_id": usuario_id, "usuario": payload.usuario.strip()}
+    return {
+        "usuario_id": usuario_id,
+        "usuario": payload.usuario.strip(),
+        "token": _create_auth_token(int(usuario_id)),
+    }
 
 
 @app.post("/api/auth/login")
 def login(payload: AuthRequest) -> dict[str, Any]:
+    if len(payload.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
     fila = obtener_usuario_por_nombre(payload.usuario.strip())
     if not fila or not verificar_password(payload.password, fila[1]):
         raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
-    return {"usuario_id": int(fila[0]), "usuario": payload.usuario.strip()}
+    return {
+        "usuario_id": int(fila[0]),
+        "usuario": payload.usuario.strip(),
+        "token": _create_auth_token(int(fila[0])),
+    }
 
 
 @app.get("/api/chats")
-def list_chats(usuario_id: int) -> list[dict[str, Any]]:
+def list_chats(
+    usuario_id: int, authenticated_user_id: int = Depends(authenticated_user)
+) -> list[dict[str, Any]]:
+    _require_owner(usuario_id, authenticated_user_id)
     return [
         {"id": chat[0], "titulo": chat[1]}
         for chat in obtener_todos_los_chats(usuario_id)
@@ -262,7 +360,11 @@ def list_chats(usuario_id: int) -> list[dict[str, Any]]:
 
 
 @app.get("/api/chats/{chat_id}")
-def get_chat(chat_id: str, usuario_id: int) -> dict[str, Any]:
+def get_chat(
+    chat_id: str, usuario_id: int,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(usuario_id, authenticated_user_id)
     mensajes = obtener_mensajes_chat(chat_id, usuario_id)
     if not any(chat[0] == chat_id for chat in obtener_todos_los_chats(usuario_id)):
         raise HTTPException(status_code=404, detail="Chat no encontrado")
@@ -270,13 +372,21 @@ def get_chat(chat_id: str, usuario_id: int) -> dict[str, Any]:
 
 
 @app.post("/api/chats/{chat_id}")
-def save_chat(chat_id: str, payload: ChatSaveRequest) -> dict[str, Any]:
+def save_chat(
+    chat_id: str, payload: ChatSaveRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     guardar_chat_db(chat_id, payload.titulo[:120], payload.mensajes, payload.usuario_id)
     return {"id": chat_id, "saved": True}
 
 
 @app.delete("/api/chats/{chat_id}")
-def delete_chat(chat_id: str, usuario_id: int) -> dict[str, bool]:
+def delete_chat(
+    chat_id: str, usuario_id: int,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, bool]:
+    _require_owner(usuario_id, authenticated_user_id)
     eliminar_chat_db(chat_id, usuario_id)
     return {"deleted": True}
 
@@ -325,8 +435,9 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                         "evidence",
                         {"papers": papers, "total": total, "debug": debug, "estado": estado},
                     )
-                except Exception as exc:
-                    yield _sse("warning", {"message": f"No se pudo consultar evidencia: {exc}", "tipo": "pubmed"})
+                except Exception:
+                    logger.warning("Evidence search failed", exc_info=True)
+                    yield _sse("warning", {"message": "No se pudo consultar evidencia.", "tipo": "pubmed"})
 
         bloque_pdf = ""
         if client is not None and buscar_fragmentos_relevantes is not None:
@@ -338,8 +449,9 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                 )
                 if fragmentos:
                     yield _sse("retrieval", {"fragmentos": len(fragmentos)})
-            except Exception as exc:
-                yield _sse("warning", {"message": f"No se pudo consultar el PDF: {exc}"})
+            except Exception:
+                logger.warning("PDF retrieval failed", exc_info=True)
+                yield _sse("warning", {"message": "No se pudo consultar el PDF."})
 
         if client is None:
             yield _sse("error", {"message": "GROQ_API_KEY no está configurada."})
@@ -354,8 +466,9 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                     glosario = construir_glosario_icd11(payload.mensaje, payload.idioma)
                     bloque_icd11 = glosario.get("bloque_contexto", "")
                     yield _sse("icd11", glosario)
-                except Exception as exc:
-                    yield _sse("warning", {"message": f"No se pudo consultar ICD-11: {exc}", "tipo": "icd11"})
+                except Exception:
+                    logger.warning("ICD-11 lookup failed", exc_info=True)
+                    yield _sse("warning", {"message": "No se pudo consultar ICD-11.", "tipo": "icd11"})
 
         sufijo = (
             instruccion_refuerzo_riesgo_personal(payload.idioma)
@@ -408,8 +521,9 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                     respuesta_final = sincronizar_referencias_con_papers(
                         respuesta_final, papers, payload.idioma
                     )
-                except Exception as exc:
-                    yield _sse("warning", {"message": f"No se pudo verificar citas: {exc}", "tipo": "citas"})
+                except Exception:
+                    logger.warning("Citation verification failed", exc_info=True)
+                    yield _sse("warning", {"message": "No se pudo verificar las citas.", "tipo": "citas"})
                 fuera = detectar_citas_fuera_de_rango(
                     respuesta_final, len(papers), len(fragmentos)
                 )
@@ -431,8 +545,9 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                             construir_contexto_para_juez(contexto_pubmed, bloque_pdf),
                         )
                         yield _sse("factuality", fact)
-                    except Exception as exc:
-                        yield _sse("warning", {"message": f"No se pudo verificar factualidad: {exc}", "tipo": "factualidad"})
+                    except Exception:
+                        logger.warning("Factuality check failed", exc_info=True)
+                        yield _sse("warning", {"message": "No se pudo verificar la factualidad.", "tipo": "factualidad"})
             registrar_evento(
                 usuario_id, "chat", modelo=modelo, estado="ok",
                 latencia_ms=int((time.time() - started) * 1000),
@@ -440,12 +555,13 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                 texto_consulta=payload.mensaje,
             )
             chat_id = payload.chat_id
-            if chat_id:
+            if chat_id and payload.usuario_id is not None:
                 try:
                     titulo = payload.titulo or generar_titulo_con_ia(
                         payload.mensaje, idioma=payload.idioma
                     )
                 except Exception:
+                    logger.warning("Chat title generation failed", exc_info=True)
                     titulo = payload.titulo or payload.mensaje[:80]
                 historial_guardado = preparar_historial_para_guardar(
                     [*historial, {"role": "user", "content": payload.mensaje},
@@ -455,18 +571,28 @@ def _prepare_chat(payload: ChatRequest) -> tuple[dict[str, Any], Iterator[str]]:
                 yield _sse("persistence", {"chat_id": chat_id, "titulo": titulo})
             yield _sse("done", {"content": respuesta_final, "modelo": modelo})
         except Exception as exc:
+            logger.exception("Chat response generation failed")
             registrar_evento(
                 usuario_id, "chat", modelo=modelo, estado="error",
                 latencia_ms=int((time.time() - started) * 1000),
                 texto_consulta=payload.mensaje,
             )
-            yield _sse("error", {"message": f"Error al consultar Groq: {exc}"})
+            yield _sse("error", {"message": "No se pudo generar la respuesta. Inténtalo de nuevo."})
 
     return {"clasificacion": clasificacion}, stream()
 
 
 @app.post("/api/chat/stream")
-def chat_stream(payload: ChatRequest):
+def chat_stream(
+    payload: ChatRequest,
+    authenticated_user_id: int | None = Depends(optional_authenticated_user),
+):
+    if payload.usuario_id is not None:
+        if authenticated_user_id is None:
+            raise HTTPException(status_code=401, detail="Autenticación requerida")
+        _require_owner(payload.usuario_id, authenticated_user_id)
+    elif authenticated_user_id is not None:
+        payload.usuario_id = authenticated_user_id
     initial, stream = _prepare_chat(payload)
     if "limit" in initial:
         content = iter([_sse("warning", initial["limit"]), _sse("done", {"content": ""})])
@@ -517,7 +643,11 @@ def calculator(payload: CalculatorRequest) -> dict[str, Any]:
 
 
 @app.post("/api/flashcards/generate")
-def generate_flashcards(payload: GenerateRequest) -> dict[str, Any]:
+def generate_flashcards(
+    payload: GenerateRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     limite = verificar_limite(payload.usuario_id, "flashcards", payload.idioma)
     if not limite["permitido"]:
         raise HTTPException(status_code=429, detail=limite["motivo"])
@@ -526,6 +656,7 @@ def generate_flashcards(payload: GenerateRequest) -> dict[str, Any]:
         try:
             fragments = buscar_fragmentos_relevantes(payload.usuario_id, payload.texto_fuente) if buscar_fragmentos_relevantes else []
         except Exception:
+            logger.warning("Flashcard source retrieval failed", exc_info=True)
             fragments = []
         if fragments:
             payload.texto_fuente = "\n\n".join(item[2] for item in fragments)
@@ -538,7 +669,11 @@ def generate_flashcards(payload: GenerateRequest) -> dict[str, Any]:
 
 
 @app.get("/api/flashcards")
-def list_flashcards(usuario_id: int, pendientes: bool = False) -> dict[str, Any]:
+def list_flashcards(
+    usuario_id: int, pendientes: bool = False,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(usuario_id, authenticated_user_id)
     cards = (
         obtener_flashcards_pendientes(usuario_id)
         if pendientes else []
@@ -550,7 +685,11 @@ def list_flashcards(usuario_id: int, pendientes: bool = False) -> dict[str, Any]
 
 
 @app.post("/api/flashcards/review")
-def review_flashcard(payload: ReviewRequest) -> dict[str, Any]:
+def review_flashcard(
+    payload: ReviewRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     result = registrar_repaso(payload.usuario_id, payload.flashcard_id, payload.boton)
     if result is None:
         raise HTTPException(status_code=404, detail="Flashcard o botón no válido")
@@ -558,7 +697,11 @@ def review_flashcard(payload: ReviewRequest) -> dict[str, Any]:
 
 
 @app.post("/api/examenes/generate")
-def generate_exam(payload: GenerateRequest) -> dict[str, Any]:
+def generate_exam(
+    payload: GenerateRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     limite = verificar_limite(payload.usuario_id, "examen", payload.idioma)
     if not limite["permitido"]:
         raise HTTPException(status_code=429, detail=limite["motivo"])
@@ -567,6 +710,7 @@ def generate_exam(payload: GenerateRequest) -> dict[str, Any]:
         try:
             fragments = buscar_fragmentos_relevantes(payload.usuario_id, payload.texto_fuente) if buscar_fragmentos_relevantes else []
         except Exception:
+            logger.warning("Exam source retrieval failed", exc_info=True)
             fragments = []
         if fragments:
             payload.texto_fuente = "\n\n".join(item[2] for item in fragments)
@@ -579,12 +723,20 @@ def generate_exam(payload: GenerateRequest) -> dict[str, Any]:
 
 
 @app.get("/api/examenes")
-def list_exams(usuario_id: int, tema: str | None = None) -> dict[str, Any]:
+def list_exams(
+    usuario_id: int, tema: str | None = None,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(usuario_id, authenticated_user_id)
     return {"preguntas": obtener_preguntas_examen(usuario_id, tema)}
 
 
 @app.post("/api/examenes/attempt")
-def attempt_exam(payload: ExamAttemptRequest) -> dict[str, bool]:
+def attempt_exam(
+    payload: ExamAttemptRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, bool]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     registrar_intento(payload.usuario_id, payload.pregunta_id, payload.correcta)
     return {"saved": True}
 
@@ -605,7 +757,9 @@ def interactions_ai(payload: InteractionAiRequest) -> dict[str, Any]:
 async def upload_pdf(
     usuario_id: int = Form(...),
     archivo: UploadFile = File(...),
+    authenticated_user_id: int = Depends(authenticated_user),
 ) -> dict[str, Any]:
+    _require_owner(usuario_id, authenticated_user_id)
     nombre = Path(archivo.filename or "documento.pdf").name
     if not nombre.lower().endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Solo se aceptan archivos PDF")
@@ -625,6 +779,7 @@ async def upload_pdf(
         try:
             tablas = extraer_tablas_pdf(ruta)
         except Exception:
+            logger.warning("PDF table extraction failed", exc_info=True)
             tablas = []
         for tabla in tablas:
             fuente_tabla = f"{nombre} · tabla {tabla['indice_en_pagina']} (pág. {tabla['pagina']})"
@@ -649,8 +804,11 @@ async def upload_pdf(
 
 
 @app.get("/api/progreso")
-def progress(usuario_id: int | None = None) -> dict[str, Any]:
-    resolved_id = usuario_id or _anonymous_user_id()
+def progress(
+    usuario_id: int,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    resolved_id = _require_owner(usuario_id, authenticated_user_id)
     return {
         "usuario_id": resolved_id,
         "resumen": resumen_progreso(resolved_id),
@@ -669,7 +827,11 @@ def options() -> dict[str, Any]:
 
 
 @app.post("/api/search/pubmed")
-def search_pubmed(payload: SearchRequest) -> dict[str, Any]:
+def search_pubmed(
+    payload: SearchRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     limite = verificar_limite(payload.usuario_id, "pubmed", payload.idioma)
     if not limite["permitido"]:
         raise HTTPException(status_code=429, detail=limite["motivo"])
@@ -688,7 +850,11 @@ def search_pubmed(payload: SearchRequest) -> dict[str, Any]:
 
 
 @app.post("/api/search/europepmc")
-def search_europepmc(payload: SearchRequest) -> dict[str, Any]:
+def search_europepmc(
+    payload: SearchRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     papers, debug = buscar_europepmc(
         payload.consulta, retmax=payload.limite, rango_anios=payload.rango_anios
     )
@@ -696,7 +862,11 @@ def search_europepmc(payload: SearchRequest) -> dict[str, Any]:
 
 
 @app.post("/api/search/semantic-scholar")
-def search_semantic_scholar(payload: SearchRequest) -> dict[str, Any]:
+def search_semantic_scholar(
+    payload: SearchRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     papers, debug = buscar_semantic_scholar(
         payload.consulta, limit=payload.limite, rango_anios=payload.rango_anios
     )
@@ -704,7 +874,11 @@ def search_semantic_scholar(payload: SearchRequest) -> dict[str, Any]:
 
 
 @app.post("/api/icd11")
-def icd11(payload: IcdRequest) -> dict[str, Any]:
+def icd11(
+    payload: IcdRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     limite = verificar_limite(payload.usuario_id, "icd11", payload.idioma)
     if not limite["permitido"]:
         raise HTTPException(status_code=429, detail=limite["motivo"])
@@ -713,7 +887,11 @@ def icd11(payload: IcdRequest) -> dict[str, Any]:
 
 
 @app.post("/api/feedback")
-def feedback(payload: FeedbackRequest) -> dict[str, bool]:
+def feedback(
+    payload: FeedbackRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, bool]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     if payload.valoracion not in (-1, 1):
         raise HTTPException(status_code=422, detail="La valoración debe ser -1 o 1")
     saved = registrar_feedback(
@@ -726,17 +904,29 @@ def feedback(payload: FeedbackRequest) -> dict[str, bool]:
 
 
 @app.get("/api/feedback/summary")
-def feedback_summary(dias: int = 30) -> dict[str, Any]:
+def feedback_summary(
+    dias: int = 30,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
     return resumen_feedback(max(1, min(dias, 365)))
 
 
 @app.get("/api/auditoria")
-def audit_summary(usuario_id: int | None = None, dias: int = 7) -> list[dict[str, Any]]:
-    return obtener_resumen_auditoria(usuario_id, max(1, min(dias, 365)))
+def audit_summary(
+    usuario_id: int,
+    dias: int = 7,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> list[dict[str, Any]]:
+    resolved_id = _require_owner(usuario_id, authenticated_user_id)
+    return obtener_resumen_auditoria(resolved_id, max(1, min(dias, 365)))
 
 
 @app.post("/api/uso")
-def usage_limit(payload: UsageRequest) -> dict[str, Any]:
+def usage_limit(
+    payload: UsageRequest,
+    authenticated_user_id: int = Depends(authenticated_user),
+) -> dict[str, Any]:
+    _require_owner(payload.usuario_id, authenticated_user_id)
     return verificar_limite(payload.usuario_id, payload.tipo, payload.idioma)
 
 

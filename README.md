@@ -158,6 +158,8 @@ El frontend de producción se compila automáticamente dentro del Dockerfile
 multi-etapa. La imagen final contiene FastAPI y los estáticos compilados en un
 único contenedor y escucha en el puerto `7860`, compatible con el Space de
 Hugging Face.
+El contenedor instala `requirements-api.txt`, sin Flet ni PySide6; la instalación
+local completa conserva esos paquetes de escritorio en `requirements.txt`.
 
 Después ejecuta `uvicorn api:app --reload --port 7860`; la API sirve los
 archivos de `frontend/dist` en el mismo origen. Para abrir la interfaz legacy
@@ -188,6 +190,20 @@ SEMANTIC_SCHOLAR_API_KEY
 Opcional — aumenta el límite de tasa de las consultas a Semantic Scholar
 GROQ_REASONING_EFFORT_AUXILIAR
 Opcional — esfuerzo de razonamiento para jueces y tareas auxiliares (por defecto: low)
+API_AUTH_SECRET
+Secreto recomendado de al menos 32 bytes aleatorios para firmar tokens de sesión; si se omite, se genera uno temporal al iniciar el proceso
+CORS_ORIGINS
+Opcional — lista de orígenes web permitidos separados por comas; por defecto no se habilita CORS entre orígenes
+
+Las rutas con datos de usuario requieren un token Bearer emitido al registrarse o
+iniciar sesión y comprueban que el `usuario_id` solicitado coincide con la
+identidad firmada. Los tokens expiran a las 12 horas y el registro exige una
+contraseña de al menos 12 caracteres; las cuentas existentes conservan el
+mínimo anterior para iniciar sesión. Configura `API_AUTH_SECRET` en todos los
+workers con el mismo valor para que los tokens sigan siendo válidos tras un
+reinicio y entre procesos. La interfaz web almacena el token en el navegador.
+Las peticiones sin sesión al chat siguen disponibles para respuestas puntuales,
+pero no pueden indicar una identidad ni guardar chats.
 
 El historial persistido guarda únicamente preguntas y respuestas visibles. Los
 bloques recuperados de PDF, PubMed e ICD-11 se envían solo en el turno actual;
