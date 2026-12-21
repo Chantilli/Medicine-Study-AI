@@ -1,8 +1,4 @@
-"""API HTTP de Medicine Study AI.
 
-La lógica clínica y de recuperación sigue viviendo en los módulos existentes;
-este archivo solo adapta esas funciones a HTTP y SSE para el frontend React.
-"""
 from __future__ import annotations
 
 import json
