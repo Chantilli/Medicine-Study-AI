@@ -531,8 +531,6 @@ def _regresion_pdfs_maliciosos_y_enormes():
     from config import MAX_CARACTERES_BLOQUE
     from seguridad_prompt_injection import sanitizar_texto_pdf
 
-    # La sanitización se prueba aquí; el límite de bytes/páginas debe existir
-    # en el backend antes de extraer el PDF, no solo en el selector de archivos.
     try:
         import config
         limites_declarados = all(
@@ -571,8 +569,6 @@ def _regresion_fallas_de_proveedores():
         groq = analizar_interaccion_con_ia("fármaco-a", "fármaco-b")
         icd11 = buscar_termino_icd11("diabetes")
 
-    # PubMed ya expone un estado explícito incluso cuando todos los
-    # proveedores fallan; se prueba sin red contra su reductor determinista.
     from pubmed_search import _calcular_estado_busqueda, ESTADO_BUSQUEDA_PROVIDER_ERROR
     pubmed = _calcular_estado_busqueda(
         {"pubmed": "error", "europepmc": "error", "semantic_scholar": "error"},

@@ -20,7 +20,7 @@ def _disponible_ocr() -> bool:
     if not _OCR_CACHE["intentado"]:
         _OCR_CACHE["intentado"] = True
         try:
-            import fitz  # PyMuPDF
+            import fitz
             from rapidocr_onnxruntime import RapidOCR
             _OCR_CACHE["fitz"] = fitz
             _OCR_CACHE["motor"] = RapidOCR()
